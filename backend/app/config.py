@@ -10,12 +10,28 @@ from dataclasses import dataclass
 _RUNTIME_EPHEMERAL_SECRET = secrets.token_urlsafe(32)
 
 
+def _normalize_database_url(raw: str) -> str:
+    """Normalize provider-supplied PostgreSQL URLs to SQLAlchemy's psycopg v3 dialect."""
+    url = raw.strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
+def _default_database_url() -> str:
+    env_url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+    if env_url:
+        return _normalize_database_url(env_url)
+    if os.getenv("VERCEL"):
+        return "sqlite:////tmp/context_window.db"
+    return "postgresql+psycopg://postgres:postgres@localhost:5432/context_window"
+
+
 @dataclass(frozen=True)
 class Settings:
-    database_url: str = os.getenv(
-        "DATABASE_URL",
-        "postgresql+psycopg://postgres:postgres@localhost:5432/context_window",
-    )
+    database_url: str = _default_database_url()
     cors_origins: tuple[str, ...] = tuple(
         o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()
     )

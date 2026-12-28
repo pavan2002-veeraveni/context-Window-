@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import os
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,9 +16,9 @@ from app.services.auth_service import seed_default_users
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    # Ensure tables exist when running in lightweight SQLite demo mode;
-    # PostgreSQL deployments use Alembic migrations.
-    if settings.database_url.startswith("sqlite"):
+    # Ensure tables exist in SQLite demo mode and on Vercel serverless cold start
+    # (PostgreSQL Docker/CI deployments continue to use Alembic migrations).
+    if settings.database_url.startswith("sqlite") or os.getenv("VERCEL"):
         Base.metadata.create_all(bind=engine)
 
     # Idempotently seed demo role accounts (admin, operator, viewer) when enabled.

@@ -1,6 +1,7 @@
 """Versioned REST API (/api/v1) with Role-Based Access Control (admin, operator, viewer)."""
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -259,7 +260,12 @@ def start_run(
     db.commit()
     db.refresh(run)
 
-    background_tasks.add_task(execute_assessment_run, run.id, payload.task, payload.model_dump())
+    if os.getenv("VERCEL"):
+        # Execute synchronously in serverless environments so the function does not freeze mid-run.
+        execute_assessment_run(run.id, payload.task, payload.model_dump())
+        db.refresh(run)
+    else:
+        background_tasks.add_task(execute_assessment_run, run.id, payload.task, payload.model_dump())
     return run
 
 
