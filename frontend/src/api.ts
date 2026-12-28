@@ -1,4 +1,24 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1";
+const TOKEN_STORAGE_KEY = "cw_access_token";
+
+export type UserRole = "admin" | "operator" | "viewer";
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+  permissions: string[];
+  created_at: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: AuthUser;
+}
 
 export interface Turn {
   id: string;
@@ -17,6 +37,7 @@ export interface Conversation {
   context_ceiling: number;
   completion_reserve: number;
   summary_max_tokens: number;
+  created_by: string | null;
   created_at: string;
   updated_at: string;
   turns: Turn[];
@@ -56,19 +77,44 @@ export interface AssessmentRun {
   config_json: Record<string, unknown>;
   result_json: Record<string, any>;
   error_message: string | null;
+  created_by: string | null;
   created_at: string;
   completed_at: string | null;
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function request<T>(path: string, options?: RequestInit, requireAuth = true): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
+  const token = getStoredToken();
+  const authHeaders: Record<string, string> = {};
+  if (requireAuth && token) {
+    authHeaders["Authorization"] = `Bearer ${token}`;
+  }
+
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       ...options,
       signal: controller.signal,
       headers: {
         "Content-Type": "application/json",
+        ...authHeaders,
         ...(options?.headers || {}),
       },
     });
@@ -80,7 +126,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
       } catch {
         // ignore JSON parse error
       }
-      throw new Error(detail);
+      const err: any = new Error(detail);
+      err.status = res.status;
+      throw err;
     }
     return (await res.json()) as T;
   } catch (err: any) {
@@ -93,8 +141,41 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   }
 }
 
+async function downloadWithAuth(path: string, filename: string): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    throw new Error(`Export failed (HTTP ${res.status})`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export const api = {
-  ready: () => request<{ status: string; database: string; tokenizer: string }>("/ready"),
+  // Public
+  ready: () => request<{ status: string; database: string; tokenizer: string }>("/ready", undefined, false),
+
+  // Auth & RBAC
+  login: (payload: { username: string; password: string }) =>
+    request<TokenResponse>("/auth/login", { method: "POST", body: JSON.stringify(payload) }, false),
+  register: (payload: { username: string; full_name: string; password: string }) =>
+    request<TokenResponse>("/auth/register", { method: "POST", body: JSON.stringify(payload) }, false),
+  me: () => request<AuthUser>("/auth/me"),
+  logout: () => request<{ status: string; message: string }>("/auth/logout", { method: "POST" }),
+  listUsers: () => request<AuthUser[]>("/auth/users"),
+  updateUserRole: (id: string, payload: { role: UserRole; is_active?: boolean }) =>
+    request<AuthUser>(`/auth/users/${id}/role`, { method: "PATCH", body: JSON.stringify(payload) }),
+
+  // Conversations & Windowing
   listConversations: () => request<Conversation[]>("/conversations"),
   createConversation: (payload: {
     title: string;
@@ -116,6 +197,8 @@ export const api = {
     completion_reserve?: number;
     summary_max_tokens?: number;
   }) => request<FitResponse>("/window/fit", { method: "POST", body: JSON.stringify(payload) }),
+
+  // Runs & Traces
   startRun: (payload: {
     task: "task1" | "task2" | "task3" | "task4" | "task5" | "guardrails" | "all";
     context_ceiling?: number;
@@ -126,5 +209,5 @@ export const api = {
   listRuns: () => request<AssessmentRun[]>("/runs"),
   getRun: (id: string) => request<AssessmentRun>(`/runs/${id}`),
   getRunTraces: (id: string) => request<{ run_id: string; task_name: string; count: number; events: any[] }>(`/runs/${id}/traces`),
-  exportTraceUrl: (id: string) => `${API_BASE}/runs/${id}/export`,
+  exportTraceFile: (id: string) => downloadWithAuth(`/runs/${id}/export`, `trace-${id}.json`),
 };

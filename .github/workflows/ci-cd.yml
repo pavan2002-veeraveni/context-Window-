@@ -195,46 +195,73 @@ jobs:
           curl -fsS http://127.0.0.1:5173/api/v1/health | grep -q '"status":"ok"'
           echo "Frontend SPA and Nginx proxy OK."
 
-      - name: Run end-to-end API smoke test (conversation -> turns -> fit -> task5 -> trace export)
+      - name: Run end-to-end API & RBAC smoke test (auth -> 401/403 -> conversation -> fit -> task5 -> export)
         run: |
           python3 - <<'PY'
           import json
           import time
+          import urllib.error
           import urllib.request
 
           BASE = "http://127.0.0.1:5173/api/v1"
 
-          def req(method, path, payload=None):
+          def req(method, path, payload=None, headers=None):
               data = json.dumps(payload).encode("utf-8") if payload is not None else None
-              headers = {"Content-Type": "application/json"} if payload is not None else {}
-              r = urllib.request.Request(f"{BASE}{path}", data=data, headers=headers, method=method)
-              with urllib.request.urlopen(r, timeout=15) as resp:
-                  return resp.status, json.loads(resp.read().decode("utf-8"))
+              req_headers = {"Content-Type": "application/json"} if payload is not None else {}
+              if headers:
+                  req_headers.update(headers)
+              r = urllib.request.Request(f"{BASE}{path}", data=data, headers=req_headers, method=method)
+              try:
+                  with urllib.request.urlopen(r, timeout=15) as resp:
+                      return resp.status, json.loads(resp.read().decode("utf-8"))
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read().decode("utf-8"))
 
+          # 1. Verify protected routes reject unauthenticated access
+          s_unauth, _ = req("GET", "/conversations")
+          assert s_unauth == 401, f"Expected 401 without token, got {s_unauth}"
+
+          # 2. Authenticate all three roles
+          import os
+          s_adm, adm = req("POST", "/auth/login", {"username": "admin", "password": os.environ.get("DEMO_ADMIN_PASSWORD", "Admin@1234")})
+          s_op, op = req("POST", "/auth/login", {"username": "operator", "password": os.environ.get("DEMO_OPERATOR_PASSWORD", "Operator@1234")})
+          s_vw, vw = req("POST", "/auth/login", {"username": "viewer", "password": os.environ.get("DEMO_VIEWER_PASSWORD", "Viewer@1234")})
+          assert s_adm == 200 and s_op == 200 and s_vw == 200
+
+          adm_h = {"Authorization": f"Bearer {adm['access_token']}"}
+          op_h = {"Authorization": f"Bearer {op['access_token']}"}
+          vw_h = {"Authorization": f"Bearer {vw['access_token']}"}
+
+          # 3. Verify RBAC boundaries
+          assert req("POST", "/conversations", {"title": "Blocked"}, vw_h)[0] == 403
+          assert req("GET", "/auth/users", headers=op_h)[0] == 403
+          assert req("GET", "/auth/users", headers=adm_h)[0] == 200
+
+          # 4. Run full operator E2E flow
           status, conv = req("POST", "/conversations", {
               "title": "CI Smoke Test",
               "context_ceiling": 200,
               "completion_reserve": 50,
               "summary_max_tokens": 60,
-          })
+          }, op_h)
           assert status == 201, f"Expected 201, got {status}"
           cid = conv["id"]
 
           for i in range(6):
-              s1, _ = req("POST", f"/conversations/{cid}/turns", {"role": "user", "content": f"Turn {i}: PROJECT: Orion-7 status {i}."})
-              s2, _ = req("POST", f"/conversations/{cid}/turns", {"role": "assistant", "content": f"Ack turn {i}."})
+              s1, _ = req("POST", f"/conversations/{cid}/turns", {"role": "user", "content": f"Turn {i}: PROJECT: Orion-7 status {i}."}, op_h)
+              s2, _ = req("POST", f"/conversations/{cid}/turns", {"role": "assistant", "content": f"Ack turn {i}."}, op_h)
               assert s1 == 201 and s2 == 201
 
-          s_fit, fit = req("POST", "/window/fit", {"conversation_id": cid, "use_rolling_summary": True})
+          s_fit, fit = req("POST", "/window/fit", {"conversation_id": cid, "use_rolling_summary": True}, op_h)
           assert s_fit == 200 and fit["fitted"]["accounting"]["fits"] is True
           assert fit["fitted"]["accounting"]["total_reserved_usage"] <= 200
 
-          s_run, run = req("POST", "/runs", {"task": "task5"})
+          s_run, run = req("POST", "/runs", {"task": "task5"}, op_h)
           assert s_run == 202
           rid = run["id"]
 
           for _ in range(30):
-              _, detail = req("GET", f"/runs/{rid}")
+              _, detail = req("GET", f"/runs/{rid}", headers=vw_h)
               if detail["status"] == "completed":
                   break
               if detail["status"] == "failed":
@@ -243,9 +270,9 @@ jobs:
           else:
               raise AssertionError("Run did not complete in time")
 
-          s_exp, exp = req("GET", f"/runs/{rid}/export")
+          s_exp, exp = req("GET", f"/runs/{rid}/export", headers=vw_h)
           assert s_exp == 200 and len(exp.get("events", [])) > 0
-          print("Full-stack E2E smoke test PASSED.")
+          print("Full-stack E2E + RBAC smoke test PASSED.")
           PY
 
       - name: Print container logs on failure

@@ -9,7 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import router as v1_router
 from app.config import settings
-from app.db import Base, engine
+from app.db import Base, SessionLocal, engine
+from app.services.auth_service import seed_default_users
 
 
 @asynccontextmanager
@@ -18,13 +19,24 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # PostgreSQL deployments use Alembic migrations.
     if settings.database_url.startswith("sqlite"):
         Base.metadata.create_all(bind=engine)
+
+    # Idempotently seed demo role accounts (admin, operator, viewer) when enabled.
+    if settings.seed_demo_users:
+        db = SessionLocal()
+        try:
+            seed_default_users(db)
+        except Exception:
+            # Allow app to start gracefully if migrations have not run yet (e.g. cold probe).
+            db.rollback()
+        finally:
+            db.close()
     yield
 
 
 app = FastAPI(
     title="Context Window Full Stack API",
-    version="1.0.0",
-    description="Topic 2 — Implement Context Window in Code (Windowing, Eviction, Rolling Summary, Overflow, Quality Delta)",
+    version="2.0.0",
+    description="Topic 2 — Implement Context Window in Code with Role-Based Access Control (Admin, Operator, Viewer)",
     lifespan=lifespan,
 )
 

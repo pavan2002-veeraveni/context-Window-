@@ -6,7 +6,50 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.auth import RoleName
 
+
+# ---------------------------------------------------------------------------
+# Auth & RBAC schemas
+# ---------------------------------------------------------------------------
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=64)
+    password: str = Field(min_length=4, max_length=128)
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9._-]+$")
+    full_name: str = Field(min_length=2, max_length=120)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class UserOut(BaseModel):
+    id: str
+    username: str
+    full_name: str
+    role: RoleName
+    is_active: bool
+    permissions: list[str] = Field(default_factory=list)
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: UserOut
+
+
+class UpdateUserRoleRequest(BaseModel):
+    role: RoleName
+    is_active: bool | None = None
+
+
+# ---------------------------------------------------------------------------
+# Domain schemas
+# ---------------------------------------------------------------------------
 class ConversationCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     system_prompt: str = Field(
@@ -49,6 +92,7 @@ class ConversationOut(BaseModel):
     context_ceiling: int
     completion_reserve: int
     summary_max_tokens: int
+    created_by: str | None = None
     created_at: datetime
     updated_at: datetime
     turns: list[TurnOut] = Field(default_factory=list)
@@ -80,6 +124,7 @@ class AssessmentRunOut(BaseModel):
     config_json: dict[str, Any]
     result_json: dict[str, Any]
     error_message: str | None
+    created_by: str | None = None
     created_at: datetime
     completed_at: datetime | None
 

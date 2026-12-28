@@ -44,6 +44,12 @@ class TestTask1WindowAccounting(unittest.TestCase):
             compute_accounting("sys", [], context_ceiling=100, completion_reserve=100, tokenizer=self.tok)
         with self.assertRaises(InvalidBudgetError):
             compute_accounting("sys", [], context_ceiling=0, completion_reserve=0, tokenizer=self.tok)
+        with self.assertRaises(InvalidBudgetError):
+            compute_accounting("sys", [], context_ceiling=100, completion_reserve=-5, tokenizer=self.tok)
+
+    def test_tokenizer_framing_overhead_consistent(self) -> None:
+        text = "hello world"
+        self.assertEqual(self.tok.count_message({"role": "user", "content": text}), self.tok.count_text(text) + 4)
 
 
 class TestTask2SlidingWindow(unittest.TestCase):
@@ -54,6 +60,7 @@ class TestTask2SlidingWindow(unittest.TestCase):
         res = run_task2_sliding_window(context_ceiling=180, completion_reserve=60, turn_count=10, tokenizer=self.tok)
         self.assertTrue(res["system_preserved"])
         self.assertGreater(res["evicted_count"], 0)
+        self.assertEqual(res["kept_count"] % 2, 0, "Atomic user/assistant pairs must not be split")
         self.assertTrue(res["accounting"]["fits"])
         self.assertLessEqual(res["accounting"]["total_reserved_usage"], 180)
 
@@ -125,6 +132,7 @@ class TestTask5QualityDelta(unittest.TestCase):
         self.assertEqual(len(res["per_question"]), 5)
         self.assertGreater(res["summary_aggregate"], res["truncation_aggregate"])
         self.assertGreater(res["aggregate_delta"], 0.0)
+        self.assertIn("local-deterministic-simulator-v1", res["benchmark_label"])
 
     def test_quality_delta_failure_invalid_ceiling(self) -> None:
         with self.assertRaises(InvalidBudgetError):

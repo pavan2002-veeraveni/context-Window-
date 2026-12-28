@@ -13,6 +13,7 @@ Welcome to the documentation suite for the **Context Window Full-Stack Applicati
 | [TESTING_AND_GUARDRAILS.md](TESTING_AND_GUARDRAILS.md) | Unit/API test matrix, Task 1–5 assessment suite, Task 5 rubric, guardrail verification, traces, and CLI usage. |
 | [DEPLOYMENT_AND_CICD.md](DEPLOYMENT_AND_CICD.md) | Local dev, Docker/Compose container architecture, Nginx proxy, environment variables, CI/CD pipeline, and troubleshooting. |
 | [SECURITY.md](SECURITY.md) | Security architecture, secret hygiene & redaction, input/output validation, container hardening, and production checklist. |
+| [RBAC_AND_AUTH.md](RBAC_AND_AUTH.md) | Role-based login system, permission matrix (`admin`, `operator`, `viewer`), `scrypt` + HS256 JWT design, demo accounts, and migration `0002`. |
 | [FULL_STACK_GUIDE.md](FULL_STACK_GUIDE.md) | Consolidated single-page overview combining the key sections above. |
 
 ## Recommended Reading Order
