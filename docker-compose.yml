@@ -1,0 +1,70 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-context_window}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-context_window}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-context_window}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      TOKENIZER_KIND: ${TOKENIZER_KIND:-auto}
+      DEFAULT_CONTEXT_CEILING: ${DEFAULT_CONTEXT_CEILING:-400}
+      DEFAULT_COMPLETION_RESERVE: ${DEFAULT_COMPLETION_RESERVE:-80}
+      DEFAULT_SUMMARY_MAX_TOKENS: ${DEFAULT_SUMMARY_MAX_TOKENS:-100}
+      DEFAULT_MAX_STEPS: ${DEFAULT_MAX_STEPS:-250}
+      DEFAULT_TIMEOUT_S: ${DEFAULT_TIMEOUT_S:-5.0}
+      DEFAULT_MAX_RETRIES: ${DEFAULT_MAX_RETRIES:-3}
+      PROVIDER_API_KEY: ${PROVIDER_API_KEY:-}
+      PROVIDER_API_URL: ${PROVIDER_API_URL:-}
+      PROVIDER_MODEL: ${PROVIDER_MODEL:-gpt-4o-mini}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: production
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/nginx-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  pgdata:

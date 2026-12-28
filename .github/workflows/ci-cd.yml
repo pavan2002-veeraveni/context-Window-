@@ -1,0 +1,344 @@
+name: Full-Stack CI/CD Pipeline
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fullstack-ci-cd-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "20"
+  REGISTRY: ghcr.io
+  BACKEND_IMAGE_NAME: ${{ github.repository }}-backend
+  FRONTEND_IMAGE_NAME: ${{ github.repository }}-frontend
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Security & Hygiene Gate
+  # ---------------------------------------------------------------------------
+  security-scan:
+    name: Secret & Hygiene Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Ensure no .env secrets are tracked
+        run: |
+          if git ls-files | grep -E '(^|/)\.env(\..+)?$' | grep -qv '\.env\.example$'; then
+            echo "ERROR: Tracked .env file detected!"
+            exit 1
+          fi
+          echo "OK: No tracked .env secret files found."
+
+      - name: Run repository secret scanner
+        run: python backend/scripts/secret_scan.py .
+
+  # ---------------------------------------------------------------------------
+  # 2. Backend CI: Migrations (PostgreSQL 16), Tests, Assessment Suite
+  # ---------------------------------------------------------------------------
+  backend-ci:
+    name: Backend Tests, Migrations & Assessment
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_ci_password
+          POSTGRES_DB: context_window_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d context_window_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres_ci_password@localhost:5432/context_window_test
+      TOKENIZER_KIND: deterministic
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Verify Alembic migrations (upgrade -> downgrade -> upgrade) on PostgreSQL 16
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+          python -c "from app.db import check_db_ready; assert check_db_ready(), 'PostgreSQL DB check failed'; print('PostgreSQL migration & connectivity OK')"
+
+      - name: Run backend unit and REST API test suite
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: sqlite:////tmp/cw_ci_test.db
+        run: pytest backend/tests -v --tb=short
+
+      - name: Run all 5 Topic 2 assessment tasks + guardrails and capture traces
+        env:
+          PYTHONPATH: backend
+        run: python -m scripts.run_task --task all --tokenizer deterministic --save-traces ci-traces
+
+      - name: Upload captured assessment traces
+        uses: actions/upload-artifact@v4
+        with:
+          name: assessment-traces
+          path: ci-traces/*.json
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # 3. Frontend CI: Type Check & Production Vite Build
+  # ---------------------------------------------------------------------------
+  frontend-ci:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: TypeScript type check
+        run: npx tsc --noEmit
+
+      - name: Build production SPA bundle
+        env:
+          VITE_API_BASE_URL: /api/v1
+        run: npm run build
+
+      - name: Upload frontend dist bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # 4. Docker Compose Build & Live Full-Stack Smoke Test
+  # ---------------------------------------------------------------------------
+  docker-smoke-test:
+    name: Docker Build & Full-Stack Smoke Test
+    runs-on: ubuntu-latest
+    needs: [security-scan, backend-ci, frontend-ci]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Validate docker-compose.yml syntax
+        run: docker compose config --quiet
+
+      - name: Build and start full-stack containers
+        run: docker compose up -d --build
+
+      - name: Wait for backend readiness (PostgreSQL + Alembic + FastAPI)
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/api/v1/ready | grep -q '"status":"ready"'; then
+              echo "Backend is ready."
+              curl -fsS http://127.0.0.1:8000/api/v1/ready
+              echo ""
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "ERROR: Backend did not become ready in time."
+          exit 1
+
+      - name: Verify frontend SPA & Nginx /api reverse proxy
+        run: |
+          curl -fsS http://127.0.0.1:5173/nginx-health
+          curl -fsS http://127.0.0.1:5173/ | grep -q "Context Window Manager"
+          curl -fsS http://127.0.0.1:5173/api/v1/health | grep -q '"status":"ok"'
+          echo "Frontend SPA and Nginx proxy OK."
+
+      - name: Run end-to-end API smoke test (conversation -> turns -> fit -> task5 -> trace export)
+        run: |
+          python3 - <<'PY'
+          import json
+          import time
+          import urllib.request
+
+          BASE = "http://127.0.0.1:5173/api/v1"
+
+          def req(method, path, payload=None):
+              data = json.dumps(payload).encode("utf-8") if payload is not None else None
+              headers = {"Content-Type": "application/json"} if payload is not None else {}
+              r = urllib.request.Request(f"{BASE}{path}", data=data, headers=headers, method=method)
+              with urllib.request.urlopen(r, timeout=15) as resp:
+                  return resp.status, json.loads(resp.read().decode("utf-8"))
+
+          status, conv = req("POST", "/conversations", {
+              "title": "CI Smoke Test",
+              "context_ceiling": 200,
+              "completion_reserve": 50,
+              "summary_max_tokens": 60,
+          })
+          assert status == 201, f"Expected 201, got {status}"
+          cid = conv["id"]
+
+          for i in range(6):
+              s1, _ = req("POST", f"/conversations/{cid}/turns", {"role": "user", "content": f"Turn {i}: PROJECT: Orion-7 status {i}."})
+              s2, _ = req("POST", f"/conversations/{cid}/turns", {"role": "assistant", "content": f"Ack turn {i}."})
+              assert s1 == 201 and s2 == 201
+
+          s_fit, fit = req("POST", "/window/fit", {"conversation_id": cid, "use_rolling_summary": True})
+          assert s_fit == 200 and fit["fitted"]["accounting"]["fits"] is True
+          assert fit["fitted"]["accounting"]["total_reserved_usage"] <= 200
+
+          s_run, run = req("POST", "/runs", {"task": "task5"})
+          assert s_run == 202
+          rid = run["id"]
+
+          for _ in range(30):
+              _, detail = req("GET", f"/runs/{rid}")
+              if detail["status"] == "completed":
+                  break
+              if detail["status"] == "failed":
+                  raise AssertionError(f"Run failed: {detail.get('error_message')}")
+              time.sleep(0.5)
+          else:
+              raise AssertionError("Run did not complete in time")
+
+          s_exp, exp = req("GET", f"/runs/{rid}/export")
+          assert s_exp == 200 and len(exp.get("events", [])) > 0
+          print("Full-stack E2E smoke test PASSED.")
+          PY
+
+      - name: Print container logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose down -v --remove-orphans
+
+  # ---------------------------------------------------------------------------
+  # 5. Publish Versioned Container Images to GHCR (push to main/master or tag)
+  # ---------------------------------------------------------------------------
+  publish-images:
+    name: Build & Push Images (GHCR)
+    runs-on: ubuntu-latest
+    needs: [docker-smoke-test]
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - service: backend
+            context: ./backend
+            target: runtime
+            image: ${{ env.BACKEND_IMAGE_NAME }}
+            build_args: ""
+          - service: frontend
+            context: ./frontend
+            target: production
+            image: ${{ env.FRONTEND_IMAGE_NAME }}
+            build_args: VITE_API_BASE_URL=/api/v1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (tags & labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ matrix.image }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push ${{ matrix.service }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/Dockerfile
+          target: ${{ matrix.target }}
+          build-args: ${{ matrix.build_args }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # ---------------------------------------------------------------------------
+  # 6. Production Release Gate / Deploy Hook
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Deploy Production Stack
+    runs-on: ubuntu-latest
+    needs: [publish-images]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    environment: production
+    steps:
+      - name: Trigger deployment webhook (when configured)
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          IMAGE_TAG: sha-${{ github.sha }}
+        run: |
+          if [ -z "$DEPLOY_WEBHOOK_URL" ]; then
+            echo "DEPLOY_WEBHOOK_URL secret is not configured. Images are published to GHCR with tag $IMAGE_TAG."
+            echo "Configure DEPLOY_WEBHOOK_URL in the 'production' GitHub Environment to enable automated rollout."
+            exit 0
+          fi
+          curl -fsS -X POST "$DEPLOY_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d "{\"repository\":\"${{ github.repository }}\",\"sha\":\"${{ github.sha }}\",\"backend_image\":\"${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:$IMAGE_TAG\",\"frontend_image\":\"${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:$IMAGE_TAG\"}"
+          echo "Deployment webhook triggered for $IMAGE_TAG."
