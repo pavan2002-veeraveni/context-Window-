@@ -13,6 +13,8 @@ Runnable full stack application implementing **Topic 2 — Implement Context Win
 ## Full-Stack Documentation & CI/CD
 
 - **Documentation Index:** [docs/README.md](docs/README.md) — separate focused documents:
+  - [docs/PROJECT_REPORT.md](docs/PROJECT_REPORT.md) — end-to-end report: planning, implementation, execution, tests, and results
+  - [docs/RBAC_AND_AUTH.md](docs/RBAC_AND_AUTH.md) — role-based login system (`admin`, `operator`, `viewer`), `scrypt` + HS256 JWT design
   - [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) — architecture, Mermaid diagrams, decisions, failure modes
   - [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) — backend domain modules, background service, frontend SPA, extension points
   - [docs/DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md) — ER diagram, 5-table schema spec, indexes, JSON payloads, Alembic migrations

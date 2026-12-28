@@ -14,6 +14,7 @@ Welcome to the documentation suite for the **Context Window Full-Stack Applicati
 | [DEPLOYMENT_AND_CICD.md](DEPLOYMENT_AND_CICD.md) | Local dev, Docker/Compose container architecture, Nginx proxy, environment variables, CI/CD pipeline, and troubleshooting. |
 | [SECURITY.md](SECURITY.md) | Security architecture, secret hygiene & redaction, input/output validation, container hardening, and production checklist. |
 | [RBAC_AND_AUTH.md](RBAC_AND_AUTH.md) | Role-based login system, permission matrix (`admin`, `operator`, `viewer`), `scrypt` + HS256 JWT design, demo accounts, and migration `0002`. |
+| [PROJECT_REPORT.md](PROJECT_REPORT.md) | Complete end-to-end project report covering planning, implementation, execution, 30 tests, and captured benchmark/deployment results. |
 | [FULL_STACK_GUIDE.md](FULL_STACK_GUIDE.md) | Consolidated single-page overview combining the key sections above. |
 
 ## Recommended Reading Order
