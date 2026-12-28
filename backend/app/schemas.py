@@ -69,7 +69,7 @@ class RunStartRequest(BaseModel):
     context_ceiling: int = Field(default=400, ge=64, le=128_000)
     completion_reserve: int = Field(default=80, ge=0, le=32_000)
     summary_max_tokens: int = Field(default=100, ge=10, le=4_000)
-    total_turns: int = Field(default=200, ge=10, le=500)
+    total_turns: int = Field(default=200, ge=10, le=250)
 
 
 class AssessmentRunOut(BaseModel):

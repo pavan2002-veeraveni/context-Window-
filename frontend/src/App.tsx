@@ -110,6 +110,24 @@ export default function App() {
     }
   }
 
+  async function handleSaveLimits() {
+    if (!selectedConvId) return;
+    setError(null);
+    setLoading(true);
+    try {
+      await api.updateLimits(selectedConvId, {
+        context_ceiling: Number(newCeiling),
+        completion_reserve: Number(newReserve),
+        summary_max_tokens: Number(newSummaryMax),
+      });
+      await refreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleFitWindow() {
     if (!selectedConvId) return;
     setError(null);
@@ -260,7 +278,20 @@ export default function App() {
             </form>
 
             <label style={{ marginTop: "1rem" }}>Select Conversation
-              <select value={selectedConvId} onChange={(e) => { setSelectedConvId(e.target.value); setFitResult(null); }}>
+              <select
+                value={selectedConvId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSelectedConvId(id);
+                  setFitResult(null);
+                  const conv = conversations.find((c) => c.id === id);
+                  if (conv) {
+                    setNewCeiling(conv.context_ceiling);
+                    setNewReserve(conv.completion_reserve);
+                    setNewSummaryMax(conv.summary_max_tokens);
+                  }
+                }}
+              >
                 <option value="">-- Select --</option>
                 {conversations.map((c) => (
                   <option key={c.id} value={c.id}>{c.title} ({c.turns.length} turns)</option>
@@ -282,6 +313,9 @@ export default function App() {
                 </label>
                 <div className="row">
                   <button className="primary" type="submit" disabled={loading}>Add Turn</button>
+                  <button className="secondary" type="button" disabled={loading} onClick={handleSaveLimits}>
+                    Save Limits
+                  </button>
                   <button className="secondary" type="button" disabled={loading} onClick={handleFitWindow}>
                     Run Backend Window Fit
                   </button>
@@ -369,7 +403,10 @@ export default function App() {
                     <tr key={r.id}>
                       <td><code>{r.id.slice(0, 8)}</code></td>
                       <td>{r.task_name}</td>
-                      <td><span className={`badge ${r.status === "completed" ? "ok" : r.status === "failed" ? "err" : "warn"}`}>{r.status}</span></td>
+                      <td>
+                        <span className={`badge ${r.status === "completed" ? "ok" : r.status === "failed" ? "err" : "warn"}`}>{r.status}</span>
+                        {r.error_message && <div className="muted" style={{ color: "#fca5a5", marginTop: "0.2rem" }}>{r.error_message}</div>}
+                      </td>
                       <td>{r.tokenizer_name}</td>
                       <td>{new Date(r.created_at).toISOString()}</td>
                       <td className="row">
@@ -395,7 +432,7 @@ export default function App() {
               <div className="metrics">
                 <div className="metric"><div className="label">Truncation Avg</div><div className="value">{qualityData.truncation_aggregate}</div></div>
                 <div className="metric"><div className="label">Rolling Summary Avg</div><div className="value">{qualityData.summary_aggregate}</div></div>
-                <div className="metric"><div className="label">Aggregate Delta</div><div className="value">+{qualityData.aggregate_delta}</div></div>
+                <div className="metric"><div className="label">Aggregate Delta</div><div className="value">{qualityData.aggregate_delta >= 0 ? `+${qualityData.aggregate_delta}` : qualityData.aggregate_delta}</div></div>
               </div>
               <div className="table-wrap">
                 <table>
@@ -441,6 +478,11 @@ export default function App() {
               ))}
             </select>
           </label>
+          {traceEvents.length > 100 && (
+            <div className="banner info" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
+              Showing first 100 of {traceEvents.length} trace events. Use "Download Trace JSON" for the complete trace.
+            </div>
+          )}
           <div className="table-wrap" style={{ marginTop: "0.75rem" }}>
             <table>
               <thead>

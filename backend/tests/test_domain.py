@@ -134,14 +134,17 @@ class TestTask5QualityDelta(unittest.TestCase):
 class TestGuardrailsAndTracing(unittest.TestCase):
     def test_timeout_fires_and_is_traced(self) -> None:
         tracer = TraceRecorder("run-timeout", "test", "deterministic")
+        start = time.perf_counter()
         with self.assertRaises(ProviderTimeoutError):
             call_with_timeout_and_retry(
-                lambda: time.sleep(0.2),
+                lambda: time.sleep(1.5),
                 operation="slow_op",
                 timeout_s=0.05,
                 max_retries=1,
                 tracer=tracer,
             )
+        elapsed = time.perf_counter() - start
+        self.assertLess(elapsed, 0.75, "Timeout must return promptly without waiting for hung thread")
         self.assertEqual(tracer.events[-1].outcome, "timeout")
         self.assertEqual(tracer.events[-1].failure_category, "timeout")
 
@@ -168,9 +171,16 @@ class TestGuardrailsAndTracing(unittest.TestCase):
             validate_model_output("   ", operation="empty_check", tracer=tracer)
         self.assertEqual(tracer.events[-1].outcome, "quarantined")
 
-        redacted = redact_secrets({"authorization": "Bearer " + "sk-" + ("0" * 20), "note": "api_key=secret123"})
+        redacted = redact_secrets({
+            "authorization": "Bearer " + "sk-" + ("0" * 20),
+            "note": "api_key=secret123",
+            "header": "Bearer abcdef1234567890",
+            "aws": "AKIA" + ("0" * 16),
+        })
         self.assertEqual(redacted["authorization"], "[REDACTED]")
         self.assertIn("[REDACTED]", redacted["note"])
+        self.assertEqual(redacted["header"], "[REDACTED]")
+        self.assertEqual(redacted["aws"], "[REDACTED]")
 
     def test_guardrails_demo_runner(self) -> None:
         res = run_guardrails_demo(tokenizer=DeterministicFakeTokenizer())

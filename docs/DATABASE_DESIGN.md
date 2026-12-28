@@ -244,5 +244,5 @@ alembic revision --autogenerate -m "describe_change"
 
 ### Operational Notes
 - **Data Volume:** `docker-compose.yml` mounts named volume `pgdata:/var/lib/postgresql/data` so database state persists across container restarts. Running `docker compose down -v` wipes the volume.
-- **Concurrency Note:** `append_turn` computes `next_seq = len(conv.turns) + 1`. Under concurrent writes to the same conversation, adding a unique constraint on `(conversation_id, sequence_no)` and computing `MAX(sequence_no) + 1` inside a transaction is recommended.
+- **Concurrency Note:** `append_turn` computes `MAX(sequence_no) + 1` via SQL aggregate. Under high concurrent writes to the same conversation, adding a unique constraint on `(conversation_id, sequence_no)` is recommended.
 - **Retention:** For long-running deployments, periodically prune old `assessment_runs` (cascading deletes automatically clean `eviction_events` and `trace_records`).

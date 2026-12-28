@@ -176,7 +176,7 @@ Queues an assessment task in a background worker.
 | `context_ceiling` | `integer` | No | `64..128,000`; default `400` |
 | `completion_reserve` | `integer` | No | `0..32,000`; default `80` |
 | `summary_max_tokens` | `integer` | No | `10..4,000`; default `100` |
-| `total_turns` | `integer` | No | `10..500`; default `200` |
+| `total_turns` | `integer` | No | `10..250`; default `200` |
 
 **Response (`202 Accepted`):** `AssessmentRunOut` with `status: "queued"`.
 

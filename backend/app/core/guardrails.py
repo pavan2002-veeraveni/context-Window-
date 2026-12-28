@@ -70,10 +70,10 @@ def call_with_timeout_and_retry(
     last_error: Exception | None = None
     for attempt in range(1, max_retries + 1):
         start = time.perf_counter()
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(fn)
-                result = future.result(timeout=timeout_s)
+            future = pool.submit(fn)
+            result = future.result(timeout=timeout_s)
             duration_ms = (time.perf_counter() - start) * 1000.0
             if tracer:
                 tracer.record(
@@ -121,6 +121,8 @@ def call_with_timeout_and_retry(
                 sleep_fn(backoff)
             else:
                 raise
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     assert last_error is not None
     raise last_error
 

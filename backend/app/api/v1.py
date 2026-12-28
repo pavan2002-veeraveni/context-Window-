@@ -5,12 +5,12 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
 from app.core.context import compute_accounting, fit_sliding_window, validate_limits
-from app.core.errors import ContextWindowError
+from app.core.errors import ContextWindowError, InvalidBudgetError
 from app.core.summarizer import fit_with_rolling_summary
 from app.core.tokens import get_tokenizer
 from app.db import check_db_ready, get_db
@@ -123,7 +123,8 @@ def append_turn(
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     tok = get_tokenizer(settings.tokenizer_kind)
-    next_seq = len(conv.turns) + 1
+    max_seq = db.scalar(select(func.max(Turn.sequence_no)).where(Turn.conversation_id == conv.id)) or 0
+    next_seq = int(max_seq) + 1
     turn = Turn(
         conversation_id=conv.id,
         sequence_no=next_seq,
@@ -154,16 +155,15 @@ def fit_window(payload: WindowFitRequest, db: Session = Depends(get_db)) -> dict
     tok = get_tokenizer(settings.tokenizer_kind)
 
     history = [{"role": t.role, "content": t.content} for t in conv.turns]
-    raw_accounting = compute_accounting(
-        conv.system_prompt,
-        history,
-        summary=conv.rolling_summary,
-        context_ceiling=ceiling,
-        completion_reserve=reserve,
-        tokenizer=tok,
-    )
-
     try:
+        raw_accounting = compute_accounting(
+            conv.system_prompt,
+            history,
+            summary=conv.rolling_summary,
+            context_ceiling=ceiling,
+            completion_reserve=reserve,
+            tokenizer=tok,
+        )
         if payload.use_rolling_summary:
             res = fit_with_rolling_summary(
                 conv.system_prompt,
@@ -196,6 +196,8 @@ def fit_window(payload: WindowFitRequest, db: Session = Depends(get_db)) -> dict
             "rolling_summary": "",
             "system_prompt": conv.system_prompt,
         }
+    except InvalidBudgetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ContextWindowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

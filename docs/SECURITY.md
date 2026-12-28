@@ -25,8 +25,10 @@ The application follows defense-in-depth practices suitable for a local/containe
 - Any dictionary key containing `api_key`, `authorization`, `secret`, `password`, or `token_key` is replaced with `"[REDACTED]"`.
 - Any string matching:
   - `(api_key|authorization|bearer|token|secret|password)\s*[:=]\s*[^\s,;"]+`
+  - `\bbearer\s+[A-Za-z0-9\-._~+/]+=*`
   - `\bsk-[A-Za-z0-9]{16,}\b`
   - `\bAIza[0-9A-Za-z\-_]{20,}\b`
+  - `\bAKIA[0-9A-Z]{16}\b`
   is replaced with `"[REDACTED]"`.
 
 ---
@@ -42,7 +44,7 @@ The application follows defense-in-depth practices suitable for a local/containe
 | `context_ceiling` | `32..128,000` (`64..128,000` for runs) |
 | `completion_reserve` | `0..32,000` and strictly `< context_ceiling` |
 | `summary_max_tokens` | `10..4,000` |
-| `total_turns` | `10..500` |
+| `total_turns` | `10..250` |
 | List pagination `limit` | `1..100` (`1..500` for traces) |
 
 ---

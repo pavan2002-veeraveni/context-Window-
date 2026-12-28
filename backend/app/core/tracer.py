@@ -10,8 +10,10 @@ from typing import Any
 
 _SECRET_PATTERNS = [
     re.compile(r'(?i)(api[_-]?key|authorization|bearer|token|secret|password)\s*[:=]\s*[^\s,;\"]+'),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9\-._~+/]+=*"),
     re.compile(r"\bsk-[A-Za-z0-9]{16,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
 ]
 
 

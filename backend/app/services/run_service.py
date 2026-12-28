@@ -48,6 +48,7 @@ def execute_assessment_run(run_id: str, task: str, config: dict[str, Any]) -> No
                 context_ceiling=ceiling,
                 completion_reserve=reserve,
                 summary_max_tokens=summary_max,
+                max_steps=settings.default_max_steps,
                 tokenizer=tok,
             )
         elif task == "task5":
@@ -71,6 +72,7 @@ def execute_assessment_run(run_id: str, task: str, config: dict[str, Any]) -> No
                     context_ceiling=ceiling,
                     completion_reserve=reserve,
                     summary_max_tokens=summary_max,
+                    max_steps=settings.default_max_steps,
                     tokenizer=tok,
                 ),
                 "task5": run_task5_quality_delta(
@@ -84,8 +86,16 @@ def execute_assessment_run(run_id: str, task: str, config: dict[str, Any]) -> No
         else:
             raise ValueError(f"Unknown task: {task}")
 
-        # Persist eviction events if present
-        evictions = result.get("eviction_log", []) if isinstance(result, dict) else []
+        # Persist eviction events from single-task or combined ("all") runs
+        evictions: list[dict[str, Any]] = []
+        if isinstance(result, dict):
+            if isinstance(result.get("eviction_log"), list):
+                evictions.extend(result["eviction_log"])
+            else:
+                for v in result.values():
+                    if isinstance(v, dict) and isinstance(v.get("eviction_log"), list):
+                        evictions.extend(v["eviction_log"])
+
         for ev in evictions:
             db.add(
                 EvictionEvent(

@@ -260,7 +260,7 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs` when runn
 | `PATCH` | `/api/v1/conversations/{id}/limits` | `200` | `400`, `404`, `422` | Update ceiling, reserve, and summary token cap. |
 | `POST` | `/api/v1/conversations/{id}/turns` | `201` | `404`, `422` | Append a `user` or `assistant` turn (1–20,000 chars); computes and stores `token_count`. |
 | `POST` | `/api/v1/window/fit` | `200` | `404`, `422` | Run backend accounting and sliding window fit (with or without rolling summary). Persists updated `rolling_summary` when enabled. |
-| `POST` | `/api/v1/runs` | `202` | `400`, `422` | Queue background assessment run (`task1`–`task5`, `guardrails`, `all`, `total_turns` 10–500). |
+| `POST` | `/api/v1/runs` | `202` | `400`, `422` | Queue background assessment run (`task1`–`task5`, `guardrails`, `all`, `total_turns` 10–250). |
 | `GET` | `/api/v1/runs` | `200` | `422` | List assessment runs (`limit` 1–100, `offset` >= 0), newest first. |
 | `GET` | `/api/v1/runs/{id}` | `200` | `404` | Fetch run status, config, results, or error message. |
 | `GET` | `/api/v1/runs/{id}/traces` | `200` | `404` | Paginated trace events (`limit` 1–500, `offset` >= 0). |

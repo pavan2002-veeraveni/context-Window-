@@ -18,7 +18,7 @@ pytest backend/tests -v --tb=short
 
 ---
 
-## 2. Test Matrix (18 Automated Tests)
+## 2. Test Matrix (20 Automated Tests)
 
 ### 2.1 Domain & Task Tests ([backend/tests/test_domain.py](file:///c:/Users/chinn/Downloads/context-window-app/context-window-app/backend/tests/test_domain.py))
 
@@ -51,6 +51,8 @@ Uses FastAPI `TestClient` against a temporary SQLite database (`cw_test_api.db`)
 | `test_health_and_ready` | `GET /api/v1/health` (`ok`) and `GET /api/v1/ready` (`ready`). |
 | `test_conversation_lifecycle_and_window_fit` | Creates conversation → appends 12 turns → calls `POST /api/v1/window/fit` with rolling summary → verifies `fits=True` and usage `<= 200`. |
 | `test_start_run_and_export_trace` | Starts `task5` (`202`) → checks completion → exports JSON trace containing `events`. |
+| `test_invalid_budget_returns_400_and_limits_update` | Verifies `/window/fit` and `PATCH /limits` return `400` on invalid budget, valid `PATCH` updates ceiling, and unknown conversation returns `404`. |
+| `test_run_all_persists_evictions_and_validates_turn_cap` | Rejects `total_turns=300` (`422`), runs `task="all"` (`202`), and confirms `EvictionEvent` rows are persisted. |
 
 ---
 
